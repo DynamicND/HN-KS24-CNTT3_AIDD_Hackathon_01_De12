@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createOrder, fetchCustomers, fetchHealth, fetchOrders, fetchServiceTypes, markReady, fetchOrderDetail, rescheduleOrder, pickupOrder, fetchCustomerReport } from "./api/ordersApi";
 
 const INITIAL_FORM = {
@@ -25,19 +25,23 @@ export default function App() {
   const [form, setForm] = useState(INITIAL_FORM);
   const [filters, setFilters] = useState({ status: "", serviceType: "", washDate: "" });
   const [banner, setBanner] = useState(null);
+  const filterRef = useRef(filters);
+  const refreshSequence = useRef(0);
   const [detail, setDetail] = useState(null);
   const [newWashDate, setNewWashDate] = useState("");
   const [pickup, setPickup] = useState(null);
   const [reportDates, setReportDates] = useState({ from: "", to: "" });
   const [report, setReport] = useState(null);
 
-  async function refreshList(nextFilters = filters) {
+  async function refreshList(nextFilters = filterRef.current) {
+    const requestId = ++refreshSequence.current;
     try {
       const [healthData, ordersData] = await Promise.all([fetchHealth(), fetchOrders(nextFilters)]);
+      if (requestId !== refreshSequence.current) return;
       setToday(healthData.today);
       setOrders(ordersData.orders);
     } catch (err) {
-      setBanner({ type: "err", text: err.message });
+      if (requestId === refreshSequence.current) setBanner({ type: "err", text: err.message });
     }
   }
 
@@ -67,6 +71,7 @@ export default function App() {
   async function handleReady(id) {
     try {
       await markReady(id);
+      setDetail((current) => current?.order.id === id ? null : current);
       setBanner({ type: "ok", text: `Đã giặt xong đơn #${id}` });
       await refreshList();
     } catch (err) {
@@ -78,6 +83,7 @@ export default function App() {
     try {
       const data = await fetchOrderDetail(id);
       setDetail(data);
+      setPickup(null);
       setNewWashDate("");
     } catch (err) {
       setBanner({ type: "err", text: err.message });
@@ -124,7 +130,8 @@ export default function App() {
   }
 
   function changeFilter(field, value) {
-    const next = { ...filters, [field]: value };
+    const next = { ...filterRef.current, [field]: value };
+    filterRef.current = next;
     setFilters(next);
     refreshList(next);
   }
@@ -134,7 +141,7 @@ export default function App() {
       <h1>LaundryGo</h1>
       <div className="meta">Quản lý đơn giặt là · Ngày hệ thống: {today}</div>
 
-      {banner && <div className={`banner ${banner.type}`}>{banner.text}</div>}
+      {banner && <div role="status" className={`banner ${banner.type}`}>{banner.text}</div>}
 
       <div className="card">
         <h3>Tạo đơn giặt</h3>
@@ -200,7 +207,7 @@ export default function App() {
                 <td>{STATUS_LABELS[order.status] || order.status}</td>
                 <td className="actions">
                   {order.status === "RECEIVED" && <button onClick={() => handleReady(order.id)}>Giặt xong</button>}
-                  {order.status === "READY" && <button onClick={() => setPickup({ id: order.id, paymentMethod: "", partialLoss: false })}>Khách lấy đồ</button>}
+                  {order.status === "READY" && <button onClick={() => { setDetail(null); setPickup({ id: order.id, paymentMethod: "", partialLoss: false }); }}>Khách lấy đồ</button>}
                   <button className="secondary" onClick={() => showDetail(order.id)}>{order.status === "RECEIVED" ? "Dời lịch / Lịch sử" : "Lịch sử"}</button>
                 </td>
               </tr>

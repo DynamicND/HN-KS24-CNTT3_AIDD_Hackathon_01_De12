@@ -15,12 +15,15 @@ import com.laundrygo.repository.CustomerRepository;
 import com.laundrygo.repository.LaundryOrderRepository;
 import com.laundrygo.repository.ServiceTypeRepository;
 import com.laundrygo.repository.RescheduleLogRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.time.temporal.ChronoUnit;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -35,6 +38,7 @@ public class OrderService {
   private final CustomerRepository customerRepository;
   private final ServiceTypeRepository serviceTypeRepository;
   private final RescheduleLogRepository rescheduleLogRepository;
+  private final EntityManager entityManager;
   private final String configuredToday;
 
   public OrderService(
@@ -42,11 +46,13 @@ public class OrderService {
       CustomerRepository customerRepository,
       ServiceTypeRepository serviceTypeRepository,
       RescheduleLogRepository rescheduleLogRepository,
+      EntityManager entityManager,
       @Value("${laundrygo.today:2026-12-22}") String configuredToday) {
     this.orderRepository = orderRepository;
     this.customerRepository = customerRepository;
     this.serviceTypeRepository = serviceTypeRepository;
     this.rescheduleLogRepository = rescheduleLogRepository;
+    this.entityManager = entityManager;
     this.configuredToday = configuredToday;
   }
 
@@ -59,7 +65,11 @@ public class OrderService {
       throw new ApiException(HttpStatus.BAD_REQUEST, fieldName + " must be a valid YYYY-MM-DD date");
     }
     try {
-      return LocalDate.parse(rawDate);
+      LocalDate date = LocalDate.parse(rawDate);
+      if (date.getYear() < 1) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, fieldName + " is not a valid calendar date");
+      }
+      return date;
     } catch (DateTimeParseException ex) {
       throw new ApiException(HttpStatus.BAD_REQUEST, fieldName + " is not a valid calendar date");
     }
@@ -134,6 +144,7 @@ public class OrderService {
     return bookedKg(serviceType.getId(), washDate, ignoredOrderId) + weightKg > serviceType.getDailyCapacityKg();
   }
 
+  @Transactional(isolation = Isolation.READ_COMMITTED)
   public LaundryOrder createOrder(CreateOrderRequest request) {
     if (request == null || request.getCustomerId() == null) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "customerId is required");
@@ -156,6 +167,7 @@ public class OrderService {
         .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Customer not found"));
     ServiceType serviceType = serviceTypeRepository.findByCode(code)
         .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Service type not found"));
+    entityManager.refresh(serviceType, LockModeType.PESSIMISTIC_WRITE);
     if (exceedsCapacity(serviceType, washDate, weightKg, -1L)) {
       throw new ApiException(HttpStatus.CONFLICT, "Daily machine capacity of this service is full on that day");
     }
@@ -178,21 +190,25 @@ public class OrderService {
     return days <= 0 ? 0 : 6000 + 9000 * (days - 1);
   }
 
-  @Transactional
+  @Transactional(isolation = Isolation.READ_COMMITTED)
   public Map<String, Object> rescheduleOrder(Long orderId, String rawDate) {
     LaundryOrder order = findOrderForUpdate(orderId);
+    if (order.getStatus() != OrderStatus.RECEIVED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only RECEIVED orders can be rescheduled");
+    }
     LocalDate newDate = parseStrictDate(rawDate, "newWashDate");
     LocalDate oldDate = order.getWashDate();
     long movedDays = ChronoUnit.DAYS.between(oldDate, newDate);
     if (movedDays < 1 || movedDays > 5) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "newWashDate must be 1 to 5 days after washDate");
     }
-    if (order.getStatus() != OrderStatus.RECEIVED || !oldDate.isAfter(getToday())) {
+    if (!oldDate.isAfter(getToday())) {
       throw new ApiException(HttpStatus.CONFLICT, "Only received orders with a future wash date can be rescheduled");
     }
     if (order.getRescheduleCount() >= 2) {
       throw new ApiException(HttpStatus.CONFLICT, "Maximum reschedule limit (2) reached");
     }
+    entityManager.refresh(order.getServiceType(), LockModeType.PESSIMISTIC_WRITE);
     if (exceedsCapacity(order.getServiceType(), newDate, order.getWeightKg(), orderId)) {
       throw new ApiException(HttpStatus.CONFLICT, "Daily capacity of this service is full on the new day");
     }
@@ -224,15 +240,14 @@ public class OrderService {
     long lateDays = Math.max(0, ChronoUnit.DAYS.between(order.getPickupDeadline(), today));
     int storageFee = (int) Math.min(holdingFee(lateDays), order.getWashFee());
     int earned = lateDays == 0 ? order.getWashFee() / 10000 : 0;
-    Customer customer = customerRepository.findForUpdate(order.getCustomer().getId())
-        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Customer not found"));
+    Customer customer = order.getCustomer();
+    entityManager.refresh(customer, LockModeType.PESSIMISTIC_WRITE);
     customer.setPoints(customer.getPoints() + earned);
     order.setStorageFee(storageFee);
     order.setPointsEarned(earned);
     order.setPaymentMethod(paymentMethod);
     order.setPickedUpDate(today);
     order.setStatus(OrderStatus.PICKED_UP);
-    customerRepository.save(customer);
     return orderRepository.save(order);
   }
 
