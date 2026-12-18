@@ -42,3 +42,11 @@ export async function createOrder(payload) {
 export async function markReady(id) {
   return parseResponse(await postJson(`/api/orders/${id}/ready`, {}));
 }
+
+export async function fetchOrderDetail(id) {
+  return parseResponse(await fetch(`/api/orders/${id}`));
+}
+
+export async function rescheduleOrder(id, newWashDate) {
+  return parseResponse(await postJson(`/api/orders/${id}/reschedule`, { newWashDate }));
+}

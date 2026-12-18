@@ -45,3 +45,7 @@ th { background: #f1f5f9; }
 .banner { padding: 10px; border-radius: 6px; margin-bottom: 12px; }
 .banner.ok { background: #dcfce7; color: #166534; }
 .banner.err { background: #fee2e2; color: #991b1b; }
+
+.actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.section-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.filter-row { flex-wrap: wrap; align-items: center; }

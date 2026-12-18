@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { createOrder, fetchCustomers, fetchHealth, fetchOrders, fetchServiceTypes, markReady } from "./api/ordersApi";
+import { createOrder, fetchCustomers, fetchHealth, fetchOrders, fetchServiceTypes, markReady, fetchOrderDetail, rescheduleOrder } from "./api/ordersApi";
 
 const INITIAL_FORM = {
   customerId: "1",
@@ -25,6 +25,8 @@ export default function App() {
   const [form, setForm] = useState(INITIAL_FORM);
   const [filters, setFilters] = useState({ status: "", serviceType: "", washDate: "" });
   const [banner, setBanner] = useState(null);
+  const [detail, setDetail] = useState(null);
+  const [newWashDate, setNewWashDate] = useState("");
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -63,6 +65,29 @@ export default function App() {
     try {
       await markReady(id);
       setBanner({ type: "ok", text: `Đã giặt xong đơn #${id}` });
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function showDetail(id) {
+    try {
+      const data = await fetchOrderDetail(id);
+      setDetail(data);
+      setNewWashDate("");
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleReschedule(event) {
+    event.preventDefault();
+    try {
+      const data = await rescheduleOrder(detail.order.id, newWashDate);
+      setDetail(data);
+      setNewWashDate("");
+      setBanner({ type: "ok", text: `Dời lịch thành công, phí ${money(data.fee)}` });
       await refreshList();
     } catch (err) {
       setBanner({ type: "err", text: err.message });
@@ -141,12 +166,36 @@ export default function App() {
                 <td>{money(order.washFee)}</td>
                 <td>{order.pickupDeadline || ""}</td>
                 <td>{STATUS_LABELS[order.status] || order.status}</td>
-                <td>{order.status === "RECEIVED" && <button onClick={() => handleReady(order.id)}>Giặt xong</button>}</td>
+                <td className="actions">
+                  {order.status === "RECEIVED" && <button onClick={() => handleReady(order.id)}>Giặt xong</button>}
+                  <button className="secondary" onClick={() => showDetail(order.id)}>{order.status === "RECEIVED" ? "Dời lịch / Lịch sử" : "Lịch sử"}</button>
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+
+      {detail && (
+        <div className="card" aria-label="Chi tiết đơn">
+          <div className="section-heading">
+            <h3>Đơn #{detail.order.id} · Lịch sử dời lịch</h3>
+            <button className="secondary" onClick={() => setDetail(null)}>Đóng</button>
+          </div>
+          <p>Ngày giặt: {detail.order.washDate} · Đã dời {detail.order.rescheduleCount}/2 lần · Tổng phí: {money(detail.order.rescheduleFee)}</p>
+          {detail.order.status === "RECEIVED" && (
+            <form className="filter-row" onSubmit={handleReschedule}>
+              <label>Ngày giặt mới <input type="date" required value={newWashDate} onChange={(e) => setNewWashDate(e.target.value)} /></label>
+              <button type="submit">Xác nhận dời lịch</button>
+            </form>
+          )}
+          <table>
+            <thead><tr><th>Ngày cũ</th><th>Ngày mới</th><th>Số ngày</th><th>Phí</th><th>Ngày thực hiện</th></tr></thead>
+            <tbody>{detail.history.map((log) => <tr key={log.id}><td>{log.oldWashDate}</td><td>{log.newWashDate}</td><td>{log.movedDays}</td><td>{money(log.fee)}</td><td>{log.createdAt}</td></tr>)}</tbody>
+          </table>
+          {detail.history.length === 0 && <p>Chưa có bản ghi lịch sử.</p>}
+        </div>
+      )}
     </div>
   );
 }

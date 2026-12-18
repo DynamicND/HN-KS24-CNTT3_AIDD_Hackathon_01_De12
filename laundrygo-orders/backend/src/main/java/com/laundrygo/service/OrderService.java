@@ -6,13 +6,18 @@ import com.laundrygo.model.Customer;
 import com.laundrygo.model.LaundryOrder;
 import com.laundrygo.model.OrderStatus;
 import com.laundrygo.model.ServiceCode;
+import com.laundrygo.model.RescheduleLog;
 import com.laundrygo.model.ServiceType;
 import com.laundrygo.repository.CustomerRepository;
 import com.laundrygo.repository.LaundryOrderRepository;
 import com.laundrygo.repository.ServiceTypeRepository;
+import com.laundrygo.repository.RescheduleLogRepository;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.List;
+import java.util.Map;
+import java.time.temporal.ChronoUnit;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -25,16 +30,19 @@ public class OrderService {
   private final LaundryOrderRepository orderRepository;
   private final CustomerRepository customerRepository;
   private final ServiceTypeRepository serviceTypeRepository;
+  private final RescheduleLogRepository rescheduleLogRepository;
   private final String configuredToday;
 
   public OrderService(
       LaundryOrderRepository orderRepository,
       CustomerRepository customerRepository,
       ServiceTypeRepository serviceTypeRepository,
+      RescheduleLogRepository rescheduleLogRepository,
       @Value("${laundrygo.today:2026-12-22}") String configuredToday) {
     this.orderRepository = orderRepository;
     this.customerRepository = customerRepository;
     this.serviceTypeRepository = serviceTypeRepository;
+    this.rescheduleLogRepository = rescheduleLogRepository;
     this.configuredToday = configuredToday;
   }
 
@@ -93,6 +101,7 @@ public class OrderService {
         .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Order not found"));
   }
 
+  @Transactional
   public LaundryOrder markReady(Long orderId) {
     LaundryOrder order = findOrder(orderId);
     if (order.getStatus() != OrderStatus.RECEIVED || order.getWashDate().isAfter(getToday())) {
@@ -150,5 +159,40 @@ public class OrderService {
     order.setWashFee(weightKg * serviceType.getPricePerKg());
     order.setStatus(OrderStatus.RECEIVED);
     return orderRepository.save(order);
+  }
+
+  public Map<String, Object> getOrderDetail(Long orderId) {
+    return Map.of("order", findOrder(orderId), "history", rescheduleLogRepository.findByOrderIdOrderByIdAsc(orderId));
+  }
+
+  private int holdingFee(long days) {
+    return days <= 0 ? 0 : Math.toIntExact(6000 + 9000 * (days - 1));
+  }
+
+  @Transactional
+  public Map<String, Object> rescheduleOrder(Long orderId, String rawDate) {
+    LaundryOrder order = findOrder(orderId);
+    LocalDate newDate = parseStrictDate(rawDate, "newWashDate");
+    LocalDate oldDate = order.getWashDate();
+    long movedDays = ChronoUnit.DAYS.between(oldDate, newDate);
+    if (movedDays < 1 || movedDays > 5) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "newWashDate must be 1 to 5 days after washDate");
+    }
+    if (order.getStatus() != OrderStatus.RECEIVED || !oldDate.isAfter(getToday())) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only received orders with a future wash date can be rescheduled");
+    }
+    if (order.getRescheduleCount() >= 2) {
+      throw new ApiException(HttpStatus.CONFLICT, "Maximum reschedule limit (2) reached");
+    }
+    if (exceedsCapacity(order.getServiceType(), newDate, order.getWeightKg(), orderId)) {
+      throw new ApiException(HttpStatus.CONFLICT, "Daily capacity of this service is full on the new day");
+    }
+    int fee = holdingFee(movedDays);
+    order.setWashDate(newDate);
+    order.setRescheduleCount(order.getRescheduleCount() + 1);
+    order.setRescheduleFee(order.getRescheduleFee() + fee);
+    orderRepository.save(order);
+    rescheduleLogRepository.save(new RescheduleLog(orderId, oldDate, newDate, (int) movedDays, fee, getToday()));
+    return Map.of("order", order, "fee", fee, "history", rescheduleLogRepository.findByOrderIdOrderByIdAsc(orderId));
   }
 }
