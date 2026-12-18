@@ -265,4 +265,44 @@ dist/assets/index-DlvanQQ9.js   152.43 kB │ gzip: 48.81 kB
 
 ### Git
 
-Sẽ bổ sung kết quả git log, git diff --stat và git status sau commit bằng chứng.
+Kết quả kiểm tra tại commit `a4228c6` sau khi commit mã nguồn, tài liệu và bằng chứng, ngay trước commit bổ sung nhật ký Git cuối.
+
+```text
+$ git log --oneline
+a4228c6 docs: record verified API browser and database evidence
+8d24614 fix: harden concurrent operations and verify browser integration
+c0a68fc feat: implement pickup rewards and customer report
+cf2d8d3 feat: implement rescheduling and persistent history
+1ad2b33 feat: fix filters and implement ready action
+63488b5 docs: define project rules, specification and plan
+84913cc Initial Commit
+
+$ git diff --stat 84913cc HEAD
+ docs/AGENTS.md                                     |  13 ++
+ docs/plan.md                                       |   8 +
+ docs/spec.md                                       |  31 +++
+ .../main/java/com/laundrygo/config/CorsConfig.java |   2 +-
+ .../com/laundrygo/controller/OrderController.java  |  24 ++-
+ .../com/laundrygo/controller/ReportController.java |  23 ++
+ .../java/com/laundrygo/dto/CustomerReportRow.java  |   3 +
+ .../java/com/laundrygo/dto/PickupOrderRequest.java |   3 +
+ .../com/laundrygo/dto/RescheduleOrderRequest.java  |   3 +
+ .../java/com/laundrygo/model/LaundryOrder.java     |   7 +
+ .../java/com/laundrygo/model/PaymentMethod.java    |   5 +
+ .../java/com/laundrygo/model/RescheduleLog.java    |  49 +++++
+ .../repository/LaundryOrderRepository.java         |  11 +
+ .../repository/RescheduleLogRepository.java        |   9 +
+ .../java/com/laundrygo/service/OrderService.java   | 158 +++++++++++++-
+ laundrygo-orders/frontend/index.html               |   1 +
+ laundrygo-orders/frontend/src/App.jsx              | 149 ++++++++++++-
+ laundrygo-orders/frontend/src/api/ordersApi.js     |  24 ++-
+ laundrygo-orders/frontend/src/styles.css           |   9 +-
+ submission.md                                      | 240 ++++++++++++++++++---
+ 20 files changed, 727 insertions(+), 45 deletions(-)
+
+$ git status
+On branch master
+nothing to commit, working tree clean
+```
+
+Thay đổi tập trung vào tài liệu, phiếu nộp, các lớp Backend phục vụ nghiệp vụ và mã Frontend. `init.sql`, `sample-agent.diff` và cấu hình .env không thay đổi trong Git. Kiểm tra `git ls-files` xác nhận không có .env, build, .gradle, node_modules hoặc dist được theo dõi. Repository hiện đang ở máy cục bộ theo yêu cầu, chưa push GitHub.
