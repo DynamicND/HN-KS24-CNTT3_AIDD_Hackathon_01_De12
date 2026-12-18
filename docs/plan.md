@@ -1,6 +1,6 @@
 # Kế hoạch
 
-1. Xác nhận commit starter kit gốc; chuẩn bị tài liệu quy ước, đặc tả và kế hoạch. Kiểm: git log, git status.
+1. Xác nhận commit starter kit gốc; xác định tài liệu quy ước, đặc tả và kế hoạch. Kiểm: git log, git status.
 2. Chạy MySQL với init.sql gốc, Backend qua gradlew.bat bootRun, Frontend qua npm install/npm run dev. Kiểm /api/health, ngày TODAY và danh sách 22 đơn.
 3. Làm mục 4.1 Backend và React. Kiểm lọc hợp lệ/kết hợp, enum/ngày sai, giặt xong thành công/chưa tới hạn/sai trạng thái/không tồn tại. Commit.
 4. Làm mục 4.2: bảng lịch sử, transactional, cập nhật UI. Kiểm phí 1–5 ngày, biên sức chứa, giới hạn lượt, ngày sai, trạng thái, đọc lịch sử sau tải lại. Commit.
