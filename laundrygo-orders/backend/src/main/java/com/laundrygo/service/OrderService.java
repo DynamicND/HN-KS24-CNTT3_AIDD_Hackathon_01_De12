@@ -61,17 +61,46 @@ public class OrderService {
     return customerRepository.findAllByOrderByIdAsc();
   }
 
-  public List<LaundryOrder> listOrders(String statusFilter, String washDateFilter) {
+  public List<LaundryOrder> listOrders(String statusFilter, String serviceTypeFilter, String washDateFilter) {
     List<LaundryOrder> orders = orderRepository.findAllByOrderByIdAsc();
     if (statusFilter != null && !statusFilter.isEmpty()) {
-      final OrderStatus targetStatus = OrderStatus.valueOf(statusFilter);
-      orders = orders.stream().filter(o -> o.getStatus() == targetStatus).toList();
+      OrderStatus status;
+      try {
+        status = OrderStatus.valueOf(statusFilter);
+      } catch (IllegalArgumentException ex) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid status filter");
+      }
+      orders = orders.stream().filter(order -> order.getStatus() == status).toList();
+    }
+    if (serviceTypeFilter != null && !serviceTypeFilter.isEmpty()) {
+      ServiceCode code;
+      try {
+        code = ServiceCode.valueOf(serviceTypeFilter);
+      } catch (IllegalArgumentException ex) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid serviceType filter");
+      }
+      orders = orders.stream().filter(order -> order.getServiceType().getCode() == code).toList();
     }
     if (washDateFilter != null && !washDateFilter.isEmpty()) {
-      final LocalDate targetDate = LocalDate.parse(washDateFilter);
-      orders = orders.stream().filter(o -> o.getWashDate().equals(targetDate)).toList();
+      LocalDate date = parseStrictDate(washDateFilter, "washDate");
+      orders = orders.stream().filter(order -> order.getWashDate().equals(date)).toList();
     }
     return orders;
+  }
+
+  private LaundryOrder findOrder(Long orderId) {
+    return orderRepository.findById(orderId)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Order not found"));
+  }
+
+  public LaundryOrder markReady(Long orderId) {
+    LaundryOrder order = findOrder(orderId);
+    if (order.getStatus() != OrderStatus.RECEIVED || order.getWashDate().isAfter(getToday())) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only received orders whose wash date has arrived can be marked ready");
+    }
+    order.setStatus(OrderStatus.READY);
+    order.setPickupDeadline(getToday().plusDays(2));
+    return orderRepository.save(order);
   }
 
   /** Kilograms already booked for one service type on one wash day. CANCELLED orders do not use machines. */
