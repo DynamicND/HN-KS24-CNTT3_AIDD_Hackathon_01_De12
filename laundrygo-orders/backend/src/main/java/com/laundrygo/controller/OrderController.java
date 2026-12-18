@@ -1,6 +1,7 @@
 package com.laundrygo.controller;
 
 import com.laundrygo.dto.CreateOrderRequest;
+import com.laundrygo.dto.PickupOrderRequest;
 import com.laundrygo.dto.RescheduleOrderRequest;
 import com.laundrygo.model.LaundryOrder;
 import com.laundrygo.service.OrderService;
@@ -45,5 +46,10 @@ public class OrderController {
   @PostMapping("/{id}/reschedule")
   public Map<String, Object> reschedule(@PathVariable Long id, @RequestBody(required = false) RescheduleOrderRequest request) {
     return orderService.rescheduleOrder(id, request == null ? null : request.newWashDate());
+  }
+
+  @PostMapping("/{id}/pickup")
+  public Map<String, LaundryOrder> pickup(@PathVariable Long id, @RequestBody(required = false) PickupOrderRequest request) {
+    return Map.of("order", orderService.pickupOrder(id, request));
   }
 }

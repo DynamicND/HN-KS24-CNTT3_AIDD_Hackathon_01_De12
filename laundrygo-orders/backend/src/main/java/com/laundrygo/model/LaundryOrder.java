@@ -46,6 +46,10 @@ public class LaundryOrder {
   @Column(name = "points_earned", nullable = false)
   private int pointsEarned = 0;
 
+  @Enumerated(EnumType.STRING)
+  @Column(name = "payment_method", length = 10)
+  private PaymentMethod paymentMethod;
+
   @Column(name = "picked_up_date")
   private LocalDate pickedUpDate;
 
@@ -88,4 +92,7 @@ public class LaundryOrder {
 
   public LocalDate getPickedUpDate() { return pickedUpDate; }
   public void setPickedUpDate(LocalDate pickedUpDate) { this.pickedUpDate = pickedUpDate; }
+
+  public PaymentMethod getPaymentMethod() { return paymentMethod; }
+  public void setPaymentMethod(PaymentMethod paymentMethod) { this.paymentMethod = paymentMethod; }
 }

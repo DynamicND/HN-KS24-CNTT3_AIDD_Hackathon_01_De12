@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { createOrder, fetchCustomers, fetchHealth, fetchOrders, fetchServiceTypes, markReady, fetchOrderDetail, rescheduleOrder } from "./api/ordersApi";
+import { createOrder, fetchCustomers, fetchHealth, fetchOrders, fetchServiceTypes, markReady, fetchOrderDetail, rescheduleOrder, pickupOrder, fetchCustomerReport } from "./api/ordersApi";
 
 const INITIAL_FORM = {
   customerId: "1",
@@ -27,6 +27,9 @@ export default function App() {
   const [banner, setBanner] = useState(null);
   const [detail, setDetail] = useState(null);
   const [newWashDate, setNewWashDate] = useState("");
+  const [pickup, setPickup] = useState(null);
+  const [reportDates, setReportDates] = useState({ from: "", to: "" });
+  const [report, setReport] = useState(null);
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -94,6 +97,32 @@ export default function App() {
     }
   }
 
+  async function handlePickup(event) {
+    event.preventDefault();
+    try {
+      const data = await pickupOrder(pickup.id, { paymentMethod: pickup.paymentMethod, partialLoss: pickup.partialLoss });
+      setBanner({ type: "ok", text: `Đã nhận đồ đơn #${pickup.id}, phí lưu kho ${money(data.order.storageFee)}, +${data.order.pointsEarned} điểm` });
+      setPickup(null);
+      setDetail(null);
+      const customerData = await fetchCustomers();
+      setCustomers(customerData.customers);
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleReport(event) {
+    event.preventDefault();
+    try {
+      const data = await fetchCustomerReport(reportDates.from, reportDates.to);
+      setReport(data.customers);
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+      setReport(null);
+    }
+  }
+
   function changeFilter(field, value) {
     const next = { ...filters, [field]: value };
     setFilters(next);
@@ -112,7 +141,7 @@ export default function App() {
         <form className="form-grid" onSubmit={handleCreate}>
           <select value={form.customerId} onChange={(e) => setForm({ ...form, customerId: e.target.value })}>
             {customers.map((customer) => (
-              <option key={customer.id} value={customer.id}>{customer.name}</option>
+              <option key={customer.id} value={customer.id}>{customer.name} ({customer.points} điểm)</option>
             ))}
           </select>
           <select value={form.serviceType} onChange={(e) => setForm({ ...form, serviceType: e.target.value })}>
@@ -152,7 +181,7 @@ export default function App() {
         <table>
           <thead>
             <tr>
-              <th>ID</th><th>Khách</th><th>Dịch vụ</th><th>Số kg</th><th>Ngày giặt</th><th>Tiền giặt</th><th>Hạn lấy</th><th>Trạng thái</th><th>Thao tác</th>
+              <th>ID</th><th>Khách</th><th>Dịch vụ</th><th>Số kg</th><th>Ngày giặt</th><th>Tiền giặt</th><th>Hạn lấy</th><th>Phí lưu kho</th><th>Điểm nhận</th><th>Thanh toán</th><th>Trạng thái</th><th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -165,9 +194,13 @@ export default function App() {
                 <td>{order.washDate}</td>
                 <td>{money(order.washFee)}</td>
                 <td>{order.pickupDeadline || ""}</td>
+                <td>{money(order.storageFee)}</td>
+                <td>{order.pointsEarned}</td>
+                <td>{order.paymentMethod === "CASH" ? "Tiền mặt" : order.paymentMethod === "CARD" ? "Thẻ" : ""}</td>
                 <td>{STATUS_LABELS[order.status] || order.status}</td>
                 <td className="actions">
                   {order.status === "RECEIVED" && <button onClick={() => handleReady(order.id)}>Giặt xong</button>}
+                  {order.status === "READY" && <button onClick={() => setPickup({ id: order.id, paymentMethod: "", partialLoss: false })}>Khách lấy đồ</button>}
                   <button className="secondary" onClick={() => showDetail(order.id)}>{order.status === "RECEIVED" ? "Dời lịch / Lịch sử" : "Lịch sử"}</button>
                 </td>
               </tr>
@@ -175,6 +208,19 @@ export default function App() {
           </tbody>
         </table>
       </div>
+
+      {pickup && (
+        <div className="card" aria-label="Lấy đồ">
+          <div className="section-heading"><h3>Khách lấy đồ đơn #{pickup.id}</h3><button className="secondary" onClick={() => setPickup(null)}>Đóng</button></div>
+          <form className="filter-row" onSubmit={handlePickup}>
+            <label>Thanh toán <select required value={pickup.paymentMethod} onChange={(e) => setPickup({ ...pickup, paymentMethod: e.target.value })}>
+              <option value="">Chọn phương thức</option><option value="CASH">Tiền mặt</option><option value="CARD">Thẻ</option>
+            </select></label>
+            <label><input type="checkbox" checked={pickup.partialLoss} onChange={(e) => setPickup({ ...pickup, partialLoss: e.target.checked })} /> Thất lạc một phần đồ</label>
+            <button type="submit">Xác nhận lấy đồ</button>
+          </form>
+        </div>
+      )}
 
       {detail && (
         <div className="card" aria-label="Chi tiết đơn">
@@ -196,6 +242,20 @@ export default function App() {
           {detail.history.length === 0 && <p>Chưa có bản ghi lịch sử.</p>}
         </div>
       )}
+
+      <section className="card">
+        <h3>Báo cáo theo khách</h3>
+        <form className="filter-row" onSubmit={handleReport}>
+          <label>Từ ngày <input type="date" required value={reportDates.from} onChange={(e) => setReportDates({ ...reportDates, from: e.target.value })} /></label>
+          <label>Đến ngày <input type="date" required value={reportDates.to} onChange={(e) => setReportDates({ ...reportDates, to: e.target.value })} /></label>
+          <button type="submit">Xem báo cáo</button>
+        </form>
+        {report && <table aria-label="Báo cáo khách hàng">
+          <thead><tr><th>Mã khách</th><th>Tên khách</th><th>Số đơn</th><th>Số đơn trễ</th><th>Tổng tiền</th></tr></thead>
+          <tbody>{report.map((row) => <tr key={row.customerId}><td>{row.customerId}</td><td>{row.customerName}</td><td>{row.orderCount}</td><td>{row.lateCount}</td><td>{money(row.totalAmount)}</td></tr>)}</tbody>
+        </table>}
+        {report?.length === 0 && <p>Không có đơn lấy trong khoảng này.</p>}
+      </section>
     </div>
   );
 }

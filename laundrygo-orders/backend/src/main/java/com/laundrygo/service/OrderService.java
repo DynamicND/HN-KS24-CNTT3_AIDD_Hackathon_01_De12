@@ -1,6 +1,9 @@
 package com.laundrygo.service;
 
 import com.laundrygo.dto.CreateOrderRequest;
+import com.laundrygo.dto.PickupOrderRequest;
+import com.laundrygo.dto.CustomerReportRow;
+import com.laundrygo.model.PaymentMethod;
 import com.laundrygo.exception.ApiException;
 import com.laundrygo.model.Customer;
 import com.laundrygo.model.LaundryOrder;
@@ -16,6 +19,7 @@ import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.time.temporal.ChronoUnit;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.beans.factory.annotation.Value;
@@ -101,9 +105,14 @@ public class OrderService {
         .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Order not found"));
   }
 
+  private LaundryOrder findOrderForUpdate(Long orderId) {
+    return orderRepository.findForUpdate(orderId)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Order not found"));
+  }
+
   @Transactional
   public LaundryOrder markReady(Long orderId) {
-    LaundryOrder order = findOrder(orderId);
+    LaundryOrder order = findOrderForUpdate(orderId);
     if (order.getStatus() != OrderStatus.RECEIVED || order.getWashDate().isAfter(getToday())) {
       throw new ApiException(HttpStatus.CONFLICT, "Only received orders whose wash date has arrived can be marked ready");
     }
@@ -165,13 +174,13 @@ public class OrderService {
     return Map.of("order", findOrder(orderId), "history", rescheduleLogRepository.findByOrderIdOrderByIdAsc(orderId));
   }
 
-  private int holdingFee(long days) {
-    return days <= 0 ? 0 : Math.toIntExact(6000 + 9000 * (days - 1));
+  private long holdingFee(long days) {
+    return days <= 0 ? 0 : 6000 + 9000 * (days - 1);
   }
 
   @Transactional
   public Map<String, Object> rescheduleOrder(Long orderId, String rawDate) {
-    LaundryOrder order = findOrder(orderId);
+    LaundryOrder order = findOrderForUpdate(orderId);
     LocalDate newDate = parseStrictDate(rawDate, "newWashDate");
     LocalDate oldDate = order.getWashDate();
     long movedDays = ChronoUnit.DAYS.between(oldDate, newDate);
@@ -187,12 +196,61 @@ public class OrderService {
     if (exceedsCapacity(order.getServiceType(), newDate, order.getWeightKg(), orderId)) {
       throw new ApiException(HttpStatus.CONFLICT, "Daily capacity of this service is full on the new day");
     }
-    int fee = holdingFee(movedDays);
+    int fee = Math.toIntExact(holdingFee(movedDays));
     order.setWashDate(newDate);
     order.setRescheduleCount(order.getRescheduleCount() + 1);
     order.setRescheduleFee(order.getRescheduleFee() + fee);
     orderRepository.save(order);
     rescheduleLogRepository.save(new RescheduleLog(orderId, oldDate, newDate, (int) movedDays, fee, getToday()));
     return Map.of("order", order, "fee", fee, "history", rescheduleLogRepository.findByOrderIdOrderByIdAsc(orderId));
+  }
+
+  @Transactional
+  public LaundryOrder pickupOrder(Long orderId, PickupOrderRequest request) {
+    LaundryOrder order = findOrderForUpdate(orderId);
+    PaymentMethod paymentMethod;
+    try {
+      paymentMethod = PaymentMethod.valueOf(request == null ? "" : String.valueOf(request.paymentMethod()));
+    } catch (IllegalArgumentException ex) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "paymentMethod must be CASH or CARD");
+    }
+    if (order.getStatus() != OrderStatus.READY) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only READY orders can be picked up");
+    }
+    if (request.partialLoss()) {
+      throw new ApiException(HttpStatus.CONFLICT, "Partial loss: resolve the issue before confirming pickup");
+    }
+    LocalDate today = getToday();
+    long lateDays = Math.max(0, ChronoUnit.DAYS.between(order.getPickupDeadline(), today));
+    int storageFee = (int) Math.min(holdingFee(lateDays), order.getWashFee());
+    int earned = lateDays == 0 ? order.getWashFee() / 10000 : 0;
+    Customer customer = customerRepository.findForUpdate(order.getCustomer().getId())
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Customer not found"));
+    customer.setPoints(customer.getPoints() + earned);
+    order.setStorageFee(storageFee);
+    order.setPointsEarned(earned);
+    order.setPaymentMethod(paymentMethod);
+    order.setPickedUpDate(today);
+    order.setStatus(OrderStatus.PICKED_UP);
+    customerRepository.save(customer);
+    return orderRepository.save(order);
+  }
+
+  public List<CustomerReportRow> customerReport(String rawFrom, String rawTo) {
+    LocalDate from = parseStrictDate(rawFrom, "from");
+    LocalDate to = parseStrictDate(rawTo, "to");
+    if (from.isAfter(to)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "from must be on or before to");
+    }
+    Map<Long, CustomerReportRow> rows = new TreeMap<>();
+    for (LaundryOrder order : orderRepository.findByStatusAndPickedUpDateBetween(OrderStatus.PICKED_UP, from, to)) {
+      Customer customer = order.getCustomer();
+      CustomerReportRow previous = rows.getOrDefault(customer.getId(), new CustomerReportRow(customer.getId(), customer.getName(), 0, 0, 0));
+      int late = order.getPickedUpDate().isAfter(order.getPickupDeadline()) ? 1 : 0;
+      long amount = (long) order.getWashFee() + order.getRescheduleFee() + order.getStorageFee();
+      rows.put(customer.getId(), new CustomerReportRow(customer.getId(), customer.getName(), previous.orderCount() + 1,
+          previous.lateCount() + late, previous.totalAmount() + amount));
+    }
+    return List.copyOf(rows.values());
   }
 }

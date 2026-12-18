@@ -1,6 +1,6 @@
 body {
   font-family: system-ui, -apple-system, sans-serif;
-  max-width: 1080px;
+  max-width: 1440px;
   margin: 24px auto;
   padding: 0 16px;
   color: #1e293b;
@@ -49,3 +49,6 @@ th { background: #f1f5f9; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .filter-row { flex-wrap: wrap; align-items: center; }
+
+.card { overflow-x: auto; }
+.actions button { white-space: nowrap; }
